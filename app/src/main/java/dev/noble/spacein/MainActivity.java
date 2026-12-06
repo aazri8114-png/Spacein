@@ -35,12 +35,14 @@ public class MainActivity extends Activity {
     private LinearLayout content;
     private View picker;
     private volatile boolean recording;
+    private boolean splash;
     private short[] voice;
     private AudioTrack track;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (state != null) tab = state.getInt("tab");
+        splash = state == null;
         getWindow().setStatusBarColor(Ui.BG);
         getWindow().setNavigationBarColor(Ui.BG);
         if (Build.VERSION.SDK_INT >= 33)
@@ -52,7 +54,23 @@ public class MainActivity extends Activity {
         out.putInt("tab", tab);
     }
 
-    @Override protected void onResume() { super.onResume(); if (picker == null) render(); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (picker == null) render();
+        if (splash) showSplash();
+    }
+
+    private void showSplash() {
+        splash = false;
+        Intro intro = new Intro(this, "Ruang game kamu");
+        root.addView(intro);
+        Runnable close = () -> intro.animate().alpha(0f).scaleX(1.15f).scaleY(1.15f).setDuration(350)
+                .withEndAction(() -> {
+                    if (intro.getParent() != null) ((ViewGroup) intro.getParent()).removeView(intro);
+                }).start();
+        intro.setOnClickListener(v -> close.run());
+        intro.postDelayed(close, 2300);
+    }
 
     @Override protected void onPause() {
         super.onPause();
@@ -122,7 +140,10 @@ public class MainActivity extends Activity {
     }
 
     private void home() {
-        header("Spacein", "Ruang game kamu");
+        header("Spacein", "Halo, " + Ui.prefs(this).getString("nick", "Gamer"));
+        String last = Ui.prefs(this).getString("last", null);
+        if (last != null && getPackageManager().getLaunchIntentForPackage(last) != null)
+            content.addView(Ui.button(this, "Lanjut main " + label(last), true, v -> play(last)));
 
         ActivityManager.MemoryInfo mem = new ActivityManager.MemoryInfo();
         getSystemService(ActivityManager.class).getMemoryInfo(mem);
@@ -199,10 +220,13 @@ public class MainActivity extends Activity {
         header("Game", "Tap untuk main, tekan lama untuk menghapus");
         PackageManager pm = getPackageManager();
         List<View> items = new ArrayList<>();
-        for (String pkg : saved()) {
+        List<String> sorted = new ArrayList<>(saved());
+        sorted.sort((a, b) -> plays(b) - plays(a));
+        for (String pkg : sorted) {
             try {
                 ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
-                View item = appTile(pm.getApplicationIcon(info), pm.getApplicationLabel(info).toString(), false);
+                View item = appTile(pm.getApplicationIcon(info), pm.getApplicationLabel(info) + "\n" + plays(pkg) + "x main", false);
+                ((TextView) ((ViewGroup) item).getChildAt(1)).setLines(3);
                 item.setOnClickListener(v -> play(pkg));
                 item.setOnLongClickListener(v -> {
                     Set<String> s = saved();
@@ -326,9 +350,32 @@ public class MainActivity extends Activity {
     private void play(String pkg) {
         Intent game = getPackageManager().getLaunchIntentForPackage(pkg);
         if (game == null) { toast("Game tidak bisa dibuka"); return; }
-        if (!startOverlay(false)) return;
-        Ui.prefs(this).edit().putInt("launches", Ui.prefs(this).getInt("launches", 0) + 1).apply();
-        startActivity(game);
+        if (!Settings.canDrawOverlays(this)) { startOverlay(false); return; }
+        startForegroundService(new Intent(this, OverlayService.class).setAction(OverlayService.SESSION));
+        Ui.prefs(this).edit().putInt("launches", Ui.prefs(this).getInt("launches", 0) + 1)
+                .putInt("plays_" + pkg, plays(pkg) + 1).putString("last", pkg).apply();
+        if (Ui.prefs(this).getBoolean("intro", true))
+            startActivity(new Intent(this, IntroActivity.class).putExtra("pkg", pkg).putExtra("name", label(pkg)));
+        else startActivity(game);
+    }
+
+    private int plays(String pkg) { return Ui.prefs(this).getInt("plays_" + pkg, 0); }
+
+    private String label(String pkg) {
+        try {
+            PackageManager pm = getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return "game";
+        }
+    }
+
+    private void toggle(LinearLayout parent, String label, String key, boolean def) {
+        boolean on = Ui.prefs(this).getBoolean(key, def);
+        parent.addView(Ui.button(this, label + (on ? ":  ON" : ":  OFF"), on, v -> {
+            Ui.prefs(this).edit().putBoolean(key, !on).apply();
+            render();
+        }));
     }
 
     // ---------- SUARA ----------
@@ -452,7 +499,33 @@ public class MainActivity extends Activity {
     // ---------- SETTINGS ----------
 
     private void settings() {
-        header("Settings", "Tampilan aplikasi");
+        header("Settings", "Atur Spacein");
+        LinearLayout profile = section("Nama gamer");
+        EditText nick = new EditText(this);
+        nick.setSingleLine(true);
+        nick.setText(Ui.prefs(this).getString("nick", "Gamer"));
+        nick.setTextColor(Color.WHITE);
+        nick.setPadding(dp(18), dp(12), dp(18), dp(12));
+        nick.setBackground(new Ui.Glass(this, 22, 0x20FFFFFF));
+        profile.addView(nick);
+        profile.addView(Ui.button(this, "Simpan nama", true, v -> {
+            String n = nick.getText().toString().trim();
+            Ui.prefs(this).edit().putString("nick", n.isEmpty() ? "Gamer" : n).apply();
+            toast("Nama disimpan");
+        }));
+
+        LinearLayout intro = section("Intro");
+        toggle(intro, "Intro sebelum game", "intro", true);
+        toggle(intro, "Suara intro", "sound", true);
+        intro.addView(Ui.button(this, "Lihat animasi", false, v -> showSplash()));
+
+        LinearLayout auto = section("Otomatis saat main");
+        toggle(auto, "Jangan Ganggu", "auto_dnd", false);
+        toggle(auto, "HUD info", "auto_hud", false);
+        toggle(auto, "Layar tetap nyala", "auto_awake", true);
+        toggle(auto, "Pengingat istirahat 45 menit", "remind_break", false);
+        toggle(auto, "Peringatan HP panas", "remind_heat", true);
+        toggle(auto, "Peringatan baterai lemah", "remind_battery", true);
         LinearLayout theme = section("Warna tema");
         List<View> colors = new ArrayList<>();
         for (int i = 0; i < Ui.ACCENTS.length; i++) {
@@ -475,7 +548,7 @@ public class MainActivity extends Activity {
         bubble.addView(Ui.text(this, "Berlaku setelah panel dimatikan lalu dinyalakan lagi.", 12, Ui.MUTED));
 
         LinearLayout about = section("Tentang Spacein");
-        about.addView(Ui.text(this, "Pengembang: azribahtiar\nTikTok: realajriinii\nTelegram: nobledevelopment\nVersi 2.0",
+        about.addView(Ui.text(this, "Pengembang: azribahtiar\nTikTok: realajriinii\nTelegram: nobledevelopment\nVersi 3.0",
                 15, Color.WHITE));
         about.addView(Ui.button(this, "Traktir Admin", true, v -> {
             try {

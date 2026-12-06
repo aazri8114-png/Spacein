@@ -29,7 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class OverlayService extends Service {
-    static final String GRANT = "grant", STOP = "stop", OPEN = "open";
+    static final String GRANT = "grant", STOP = "stop", OPEN = "open", SESSION = "session";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager wm;
     private ImageView bubble;
@@ -38,6 +38,8 @@ public class OverlayService extends Service {
     private boolean torch = false;
     private long timerEnd = 0, born;
     private int ticks = 0;
+    private boolean session, restoreDnd;
+    private long nextBreak, nextHeat, nextBattery;
     private View menu;
     private TextView info;
     private WindowManager.LayoutParams bubbleParams;
@@ -77,6 +79,7 @@ public class OverlayService extends Service {
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY; }
         if (bubble == null) addBubble();
         if (OPEN.equals(action) && menu == null) showMenu();
+        if (SESSION.equals(action)) startSession();
         if (GRANT.equals(action)) setupCapture(intent.getIntExtra("code", 0), intent.getParcelableExtra("data"));
         return START_NOT_STICKY;
     }
@@ -153,6 +156,8 @@ public class OverlayService extends Service {
         tiles.add(item("timer", "Timer 1 mnt", false, () -> countdown(60)));
         tiles.add(item("timer", "Timer 3 mnt", false, () -> countdown(180)));
         tiles.add(item("timer", "Timer 5 mnt", false, () -> countdown(300)));
+        tiles.add(item("timer", "Timer 10 mnt", false, () -> countdown(600)));
+        tiles.add(item("timer", "Timer 15 mnt", false, () -> countdown(900)));
         tiles.add(item("close", "Hapus timer", false, () -> { timerEnd = 0; timerStart = 0; refresh(); }));
         tiles.add(item("prev", "Lagu sebelum", false, () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS)));
         tiles.add(item("play", "Putar / jeda", false, () -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)));
@@ -219,7 +224,7 @@ public class OverlayService extends Service {
 
     private final Runnable tick = new Runnable() {
         public void run() {
-            if (menu == null && hud == null && timerEnd == 0) return;
+            if (menu == null && hud == null && timerEnd == 0 && !session) return;
             ActivityManager.MemoryInfo mem = new ActivityManager.MemoryInfo();
             getSystemService(ActivityManager.class).getMemoryInfo(mem);
             Intent bat = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -234,12 +239,44 @@ public class OverlayService extends Service {
                 if (now >= timerEnd) { timerEnd = 0; toast("Waktu timer habis!"); }
                 else s += "  |  Timer " + time((timerEnd - now + 999) / 1000);
             }
+            remind(now, level, temp);
             if (menu != null) info.setText(s);
             if (hud != null) hud.setText(s);
             if (ticks++ % 3 == 0) measurePing();
             handler.postDelayed(this, 1000);
         }
     };
+
+    private void startSession() {
+        session = true;
+        SharedPreferences prefs = Ui.prefs(this);
+        nextBreak = SystemClock.elapsedRealtime() + 45 * 60000L;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (prefs.getBoolean("auto_dnd", false) && nm.isNotificationPolicyAccessGranted() && !dndOn()) {
+            toggleDnd();
+            restoreDnd = true;
+        }
+        if (prefs.getBoolean("auto_hud", false) && hud == null) toggleHud();
+        if (prefs.getBoolean("auto_awake", true) && !keepOn) toggleKeepOn();
+        startTick();
+    }
+
+    private void remind(long now, int level, float temp) {
+        if (!session) return;
+        SharedPreferences prefs = Ui.prefs(this);
+        if (prefs.getBoolean("remind_break", false) && now >= nextBreak) {
+            nextBreak = now + 45 * 60000L;
+            toast("Udah 45 menit, istirahat sebentar ya");
+        }
+        if (prefs.getBoolean("remind_heat", true) && temp >= 42 && now >= nextHeat) {
+            nextHeat = now + 5 * 60000L;
+            toast("HP panas (" + temp + "°C). Istirahatkan dulu");
+        }
+        if (prefs.getBoolean("remind_battery", true) && level > 0 && level <= 15 && now >= nextBattery) {
+            nextBattery = now + 10 * 60000L;
+            toast("Baterai tinggal " + level + "%");
+        }
+    }
 
     private String time(long sec) {
         return String.format(java.util.Locale.US, "%02d:%02d", sec / 60, sec % 60);
@@ -440,6 +477,7 @@ public class OverlayService extends Service {
     @Override public void onDestroy() {
         hideMenu();
         handler.removeCallbacksAndMessages(null);
+        if (restoreDnd && dndOn()) toggleDnd();
         if (hud != null) wm.removeView(hud);
         if (filter != null) wm.removeView(filter);
         if (dim != null) wm.removeView(dim);
