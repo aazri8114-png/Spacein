@@ -86,10 +86,12 @@ fun SpaceApp() {
     val ctx = LocalContext.current
     var accIdx by remember { mutableStateOf(Store.accent(ctx)) }
     var splash by remember { mutableStateOf(true) }
+    var introPkg by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { delay(2200); splash = false }
     CompositionLocalProvider(LocalAccent provides Color(Store.accents[accIdx])) {
         Backdrop {
-            Crossfade(splash, label = "s") { if (it) Splash() else Main(accIdx) { accIdx = it; Store.setAccent(ctx, it) } }
+            Crossfade(splash, label = "s") { if (it) Splash() else Main(accIdx, { accIdx = it; Store.setAccent(ctx, it) }) { p -> if (Store.intro(ctx)) introPkg = p else launchGame(ctx, p) } }
+            introPkg?.let { p -> GameIntro(p) { introPkg = null; launchGame(ctx, p) } }
         }
     }
 }
@@ -112,11 +114,11 @@ fun Splash() {
 }
 
 @Composable
-fun Main(accIdx: Int, onAccent: (Int) -> Unit) {
+fun Main(accIdx: Int, onAccent: (Int) -> Unit, onLaunch: (String) -> Unit) {
     var tab by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Box(Modifier.weight(1f)) {
-            when (tab) { 0 -> HomeScreen { tab = 1 }; 1 -> GamesScreen(); else -> SettingsScreen(accIdx, onAccent) }
+            when (tab) { 0 -> HomeScreen({ tab = 1 }, onLaunch); 1 -> GamesScreen(onLaunch); else -> SettingsScreen(accIdx, onAccent) }
         }
         NavBar(tab) { tab = it }
     }
@@ -155,7 +157,7 @@ fun H(t: String, sub: String? = null) {
 }
 
 @Composable
-fun HomeScreen(toGames: () -> Unit) {
+fun HomeScreen(toGames: () -> Unit, onLaunch: (String) -> Unit) {
     val ctx = LocalContext.current; val acc = LocalAccent.current
     val tick = rememberResumeTick()
     val perms = remember(tick) { listOf("Tampil di atas aplikasi" to Perm.overlay(ctx), "Ubah setelan sistem" to Perm.write(ctx), "Jangan Ganggu" to Perm.dnd(ctx), "Aksesibilitas (SS & Makro)" to Perm.acc(ctx), "Mikrofon" to Perm.mic(ctx)) }
@@ -172,8 +174,26 @@ fun HomeScreen(toGames: () -> Unit) {
                 }
             }
         }
+        item {
+            val st = remember(tick) { deviceStats(ctx) }
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+                listOf("🧠" to "${st.first} MB bebas", "🔋" to "${st.second}%", "🌡" to "${st.third}°C").forEach { (i, t) ->
+                    Column(Modifier.weight(1f).padding(4.dp).glass(20.dp).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) { Text(i, fontSize = 20.sp); Text(t, color = Color.White, fontSize = 12.sp) } }
+            }
+        }
+        item {
+            val last = remember(tick) { Store.last(ctx)?.takeIf { runCatching { ctx.packageManager.getApplicationInfo(it, 0) }.isSuccess } }
+            if (last != null) {
+                val pm = ctx.packageManager
+                Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(24.dp).clickable { onLaunch(last) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    runCatching { pm.getApplicationIcon(last).toBitmap(96, 96).asImageBitmap() }.getOrNull()?.let { Image(it, null, Modifier.size(46.dp).clip(RoundedCornerShape(12.dp))) }
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) { Text("Lanjut main", color = Dim, fontSize = 11.sp); Text(pm.getApplicationLabel(pm.getApplicationInfo(last, 0)).toString(), color = Color.White, fontWeight = FontWeight.Bold) }
+                    Text("▶", color = acc, fontSize = 22.sp)
+                }
+            }
+        }
         item { Spacer(Modifier.height(16.dp)); Text("Fitur di dalam game", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp)) }
-        val feats = listOf("🚀" to "Boost RAM", "🧊" to "Layar Licin", "🎮" to "Grafik MC", "🔕" to "Mode Fokus", "📸" to "Screenshot", "👆" to "Makro Tap", "🎯" to "Crosshair", "📊" to "FPS Meter", "🎙️" to "Ubah Suara", "💡" to "Layar Nyala")
+        val feats = listOf("🚀" to "Boost RAM", "🧊" to "Layar Licin", "🎮" to "Grafik MC", "🔕" to "Mode Fokus", "📸" to "Screenshot", "👆" to "Makro Tap", "🎯" to "Crosshair", "📊" to "FPS Meter", "🧾" to "HUD Info", "🔦" to "Senter", "⏳" to "Timer", "🎵" to "Kontrol Musik", "👁️" to "Filter Mata", "🎙️" to "Ubah Suara", "💡" to "Layar Nyala", "🔒" to "Kunci Rotasi")
         items(feats.chunked(2)) { r ->
             Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                 r.forEach { (i, n) -> Row(Modifier.weight(1f).padding(4.dp).glass(20.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -193,7 +213,7 @@ fun HomeScreen(toGames: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun GamesScreen() {
+fun GamesScreen(onLaunch: (String) -> Unit) {
     val ctx = LocalContext.current; val acc = LocalAccent.current
     var games by remember { mutableStateOf(Store.games(ctx)) }
     var pick by remember { mutableStateOf(false) }
@@ -214,7 +234,7 @@ fun GamesScreen() {
                     val pm = ctx.packageManager
                     val info = remember(pkg) { runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() }
                     val icon = remember(pkg) { info?.let { runCatching { pm.getApplicationIcon(it).toBitmap(128, 128).asImageBitmap() }.getOrNull() } }
-                    Column(Modifier.padding(5.dp).glass(22.dp).combinedClickable(onClick = { launchGame(ctx, pkg) }, onLongClick = { games = games - pkg; Store.setGames(ctx, games) }).padding(12.dp),
+                    Column(Modifier.padding(5.dp).glass(22.dp).combinedClickable(onClick = { onLaunch(pkg) }, onLongClick = { games = games - pkg; Store.setGames(ctx, games) }).padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         if (icon != null) Image(icon, null, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
                         Spacer(Modifier.height(6.dp))
@@ -262,11 +282,12 @@ fun SettingsScreen(accIdx: Int, onAccent: (Int) -> Unit) {
     val ctx = LocalContext.current; val acc = LocalAccent.current
     val tick = rememberResumeTick()
     var intro by remember { mutableStateOf(Store.intro(ctx)) }
+    var side by remember { mutableStateOf(Store.side(ctx)) }
     val micL = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     fun open(u: String) = ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     @Composable fun Card(t: String, c: @Composable ColumnScope.() -> Unit) =
         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().glass(26.dp).padding(18.dp)) { Text(t, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp); Spacer(Modifier.height(10.dp)); c() }
-    @Composable fun Perm(n: String, ok: Boolean, go: () -> Unit) =
+    @Composable fun PermRow(n: String, ok: Boolean, go: () -> Unit) =
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = go).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(n, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f)); Text(if (ok) "Aktif ✅" else "Izinkan ›", color = if (ok) Color(0xFF35F2A0) else acc, fontSize = 13.sp) }
     key(tick) {
@@ -280,12 +301,17 @@ fun SettingsScreen(accIdx: Int, onAccent: (Int) -> Unit) {
                     Switch(intro, { intro = it; Store.setIntro(ctx, it) }, colors = SwitchDefaults.colors(checkedTrackColor = acc))
                 }
             } }
+            item { Card("Panel di dalam game") {
+                Text("Arah muncul panel", color = Dim, fontSize = 12.sp)
+                Row(Modifier.padding(top = 10.dp)) { listOf("Kanan", "Kiri", "Atas").forEachIndexed { i, n ->
+                    Box(Modifier.padding(end = 10.dp).glass(16.dp, if (i == side) acc.copy(alpha = .45f) else Color.Transparent).clickable { side = i; Store.setSide(ctx, i) }.padding(horizontal = 18.dp, vertical = 10.dp)) { Text(n, color = Color.White, fontSize = 13.sp) } } }
+            } }
             item { Card("Izin") {
-                Perm("Tampil di atas aplikasi", Perm.overlay(ctx)) { Perm.openOverlay(ctx) }
-                Perm("Ubah setelan sistem", Perm.write(ctx)) { Perm.openWrite(ctx) }
-                Perm("Jangan Ganggu", Perm.dnd(ctx)) { Perm.openDnd(ctx) }
-                Perm("Aksesibilitas (SS & Makro)", Perm.acc(ctx)) { Perm.openAcc(ctx) }
-                Perm("Mikrofon & Notifikasi", Perm.mic(ctx)) { micL.launch(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS)) }
+                PermRow("Tampil di atas aplikasi", Perm.overlay(ctx)) { Perm.openOverlay(ctx) }
+                PermRow("Ubah setelan sistem", Perm.write(ctx)) { Perm.openWrite(ctx) }
+                PermRow("Jangan Ganggu", Perm.dnd(ctx)) { Perm.openDnd(ctx) }
+                PermRow("Aksesibilitas (SS & Makro)", Perm.acc(ctx)) { Perm.openAcc(ctx) }
+                PermRow("Mikrofon & Notifikasi", Perm.mic(ctx)) { micL.launch(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS)) }
             } }
             item { Card("Tentang Spacein") {
                 listOf("Aplikasi" to "Spacein", "Versi" to "1.0.0", "Pengembang" to "azribahtiar").forEach { (a, b) ->
@@ -297,6 +323,42 @@ fun SettingsScreen(accIdx: Int, onAccent: (Int) -> Unit) {
                 Box(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(acc).clickable { open("https://wa.me/62895629156497?text=" + Uri.encode("min send qr gw mau traktir 😋")) }.padding(14.dp), Alignment.Center) {
                     Text("☕ Traktir Admin", color = Color.White, fontWeight = FontWeight.Bold) }
             } }
+        }
+    }
+}
+
+fun deviceStats(c: Context): Triple<Long, Int, Float> {
+    val am = c.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+    val mi = android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
+    val b = c.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    return Triple(mi.availMem / 1048576, b?.getIntExtra("level", 0) ?: 0, (b?.getIntExtra("temperature", 0) ?: 0) / 10f)
+}
+
+@Composable
+fun GameIntro(pkg: String, done: () -> Unit) {
+    val ctx = LocalContext.current; val acc = LocalAccent.current; val pm = ctx.packageManager
+    val icon = remember(pkg) { runCatching { pm.getApplicationIcon(pkg).toBitmap(160, 160).asImageBitmap() }.getOrNull() }
+    val name = remember(pkg) { runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault("Game") }
+    val prog = remember { Animatable(0f) }; val al = remember { Animatable(0f) }; val sc = remember { Animatable(.6f) }
+    LaunchedEffect(pkg) { al.animateTo(1f, tween(500)) }
+    LaunchedEffect(pkg) { sc.animateTo(1f, spring(.5f, 90f)) }
+    LaunchedEffect(pkg) { prog.animateTo(1f, tween(1700, easing = FastOutSlowInEasing)); delay(250); done() }
+    val rot by rememberInfiniteTransition(label = "g").animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "gr")
+    Box(Modifier.fillMaxSize().background(Color(0xFF05060F)).clickable(remember { MutableInteractionSource() }, null) {}, Alignment.Center) {
+        Column(Modifier.alpha(al.value).scale(sc.value), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(120.dp).glass(60.dp, acc.copy(alpha = .25f)), Alignment.Center) { Text("✦", fontSize = 50.sp, color = Color.White, modifier = Modifier.rotate(rot)) }
+            Spacer(Modifier.height(24.dp))
+            Text("SPACEIN", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = 10.sp)
+            Text("GAME BOOSTER", color = Dim, fontSize = 11.sp, letterSpacing = 6.sp)
+            Spacer(Modifier.height(36.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) Image(icon, null, Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)))
+                Spacer(Modifier.width(10.dp)); Text("Menyiapkan $name", color = Color.White, fontSize = 14.sp)
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.width(220.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x33FFFFFF))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(prog.value).background(acc))
+            }
         }
     }
 }

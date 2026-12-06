@@ -15,6 +15,10 @@ object Store {
     fun setAccent(c: Context, i: Int) = sp(c).edit().putInt("accent", i).apply()
     fun intro(c: Context) = sp(c).getBoolean("intro", true)
     fun setIntro(c: Context, b: Boolean) = sp(c).edit().putBoolean("intro", b).apply()
+    fun side(c: Context) = sp(c).getInt("side", 0)
+    fun setSide(c: Context, i: Int) = sp(c).edit().putInt("side", i).apply()
+    fun last(c: Context) = sp(c).getString("last", null)
+    fun setLast(c: Context, p: String) = sp(c).edit().putString("last", p).apply()
     val accents = listOf(0xFF7C5CFF, 0xFF00D4FF, 0xFFFF4D8D, 0xFF35F2A0)
 }
 
@@ -39,5 +43,6 @@ fun launchGame(c: Context, pkg: String) {
         Toast.makeText(c, "Izinkan tampil di atas aplikasi lain dulu", Toast.LENGTH_LONG).show()
         Perm.openOverlay(c); return
     }
+    Store.setLast(c, pkg)
     c.startForegroundService(Intent(c, OverlayService::class.java).putExtra("pkg", pkg))
 }
