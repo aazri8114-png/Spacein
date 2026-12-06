@@ -1,0 +1,12 @@
+CARA JADIIN APK (gratis, tanpa laptop juga bisa)
+1. Buat akun di github.com, lalu buat repository baru.
+2. Upload SEMUA isi folder Spacein (termasuk folder .github).
+   Kalau folder .github tidak ikut ke-upload, pilih "Add file > Create new file",
+   beri nama .github/workflows/build.yml, lalu tempel isi file itu.
+3. Buka tab Actions > Build APK > tunggu sampai centang hijau.
+4. Download "Spacein-APK" di bagian Artifacts, extract, install app-debug.apk.
+Alternatif: buka folder ini di Android Studio > Build > Build APK.
+
+CATATAN IZIN
+Jika Android 13+ menolak izin tombol melayang ("setelan terbatas"):
+Info aplikasi Spacein > titik tiga > Izinkan setelan terbatas.
